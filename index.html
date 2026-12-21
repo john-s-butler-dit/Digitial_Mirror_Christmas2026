@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Digital Mirror: Eigenfaces</title>
+<meta name="claude:search" content="A phone-friendly tool that records 15 seconds of you pulling faces with the front camera, or reads a video you choose, and computes your eigenfaces with principal component analysis, all on the device. It shows the mean face, a gallery of eigenfaces, a frame reconstruction with sliders, and a variance curve. Also known as a face PCA demo or Maths in the Wild Digital Mirror.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#E3E6E8;--panel:#F3F4F5;--ink:#171A1D;--mute:#5E666C;--accent:#2E41D9;--on-accent:#fff;--line:#C3C9CD;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1B1E21;--panel:#25292D;--ink:#E8EBED;--mute:#9AA3AA;--accent:#8D9BFF;--on-accent:#10121F;--line:#3A4046;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1B1E21;--panel:#25292D;--ink:#E8EBED;--mute:#9AA3AA;--accent:#8D9BFF;--on-accent:#10121F;--line:#3A4046;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 56px}
+h1,h2{font-family:"Instrument Serif",Georgia,"Times New Roman",serif;font-weight:400;line-height:1.05;margin:0}
+h1{font-size:2.9rem;letter-spacing:-.01em}
+h2{font-size:1.9rem;margin-bottom:6px}
+p{margin:0 0 12px}
+.lead{color:var(--mute);max-width:44ch;margin:10px 0 20px}
+.stage{position:relative;aspect-ratio:3/4;background:#101214;border-radius:14px;overflow:hidden}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:none}
+.guide{position:absolute;left:19%;top:12%;width:62%;height:68%;border:2px dashed rgba(255,255,255,.55);border-radius:50%;pointer-events:none}
+.prompt{position:absolute;left:16px;right:16px;bottom:22px;color:#fff;font:400 2.3rem/1.05 "Instrument Serif",Georgia,serif;text-shadow:0 1px 12px rgba(0,0,0,.7);text-align:center}
+.bar{position:absolute;left:0;bottom:0;height:5px;width:0;background:var(--accent)}
+.row{display:flex;gap:10px;margin:14px 0 6px;flex-wrap:wrap}
+button,.btn{font:600 1rem "Hanken Grotesk",system-ui,sans-serif;border-radius:12px;padding:14px 18px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;text-align:center;flex:1 1 auto}
+button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.note{color:var(--mute);font-size:.9rem}
+.msg{color:var(--mute);min-height:1.5em;font-size:.95rem}
+#results{display:none;margin-top:36px}
+section{margin-top:34px}
+img.gal{width:100%;border-radius:10px;display:block;background:#000}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.pair figure{margin:0}
+.pair canvas{width:100%;aspect-ratio:3/4;border-radius:10px;background:#000;display:block}
+figcaption{font-size:.9rem;color:var(--mute);margin-top:4px}
+label{display:block;font-size:.95rem;margin-top:10px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+#curve{width:100%;aspect-ratio:600/260;background:var(--panel);border-radius:10px;display:block}
+ul{padding-left:1.1em;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Digital Mirror</h1>
+<p class="lead">Pull faces for 15 seconds. Your phone finds the few ghostly faces, called eigenfaces, that all of your expressions are built from. Nothing leaves your device.</p>
+
+<div class="stage" id="stage">
+  <video id="vid" playsinline muted></video>
+  <div class="guide" id="guide" style="display:none"></div>
+  <div class="prompt" id="prompt">Fit your face in the oval</div>
+  <div class="bar" id="bar"></div>
+</div>
+<div class="row">
+  <button class="primary" id="go">Start 15-second recording</button>
+  <label class="btn" for="file">Use a video file instead</label>
+  <input type="file" id="file" accept="video/*" style="position:absolute;opacity:0;width:1px;height:1px">
+</div>
+<p class="msg" id="msg" role="status"></p>
+
+<div id="results">
+  <section>
+    <h2>Your eigenfaces</h2>
+    <p class="note">The first tile is your mean face, the average of every frame. The rest are eigenfaces, ordered from the biggest source of variation to smaller ones. Press and hold the image to save it.</p>
+    <img class="gal" id="gal" alt="Mean face and eigenfaces">
+  </section>
+  <section>
+    <h2>Rebuild a frame</h2>
+    <p class="note">Start from the mean face and add back eigenfaces one by one.</p>
+    <div class="pair">
+      <figure><canvas id="orig" width="72" height="96"></canvas><figcaption>Original frame</figcaption></figure>
+      <figure><canvas id="rec" width="72" height="96"></canvas><figcaption id="reccap"></figcaption></figure>
+    </div>
+    <label for="fs">Frame <span id="fsv"></span></label>
+    <input type="range" id="fs" min="0" value="0">
+    <label for="ks">Eigenfaces used: <span id="ksv"></span></label>
+    <input type="range" id="ks" min="0" value="10">
+  </section>
+  <section>
+    <h2>How many do you need?</h2>
+    <canvas id="curve" width="600" height="260"></canvas>
+    <ul id="need"></ul>
+  </section>
+  <div class="row"><button id="again">Record again</button></div>
+</div>
+</main>
+<script>
+(function(){
+var W=72,H=96,FPS=10,SECS=15,KMAX=60;
+var FACES=["Happy","Angry","Confused","Puppy Dog","Weirded Out","Blank","Delighted","Sick","Shocked","Sad","Happy Again"];
+var $=function(id){return document.getElementById(id)};
+var vid=$("vid"),msg=$("msg"),prompt_=$("prompt"),bar=$("bar"),go=$("go");
+var cap=document.createElement("canvas");cap.width=W;cap.height=H;
+var cx=cap.getContext("2d",{willReadFrequently:true});
+var stream=null,frames=[],model=null;
+
+function say(t){msg.textContent=t}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function once(el,ev){return new Promise(function(res,rej){
+  function ok(){el.removeEventListener("error",bad);res()}
+  function bad(){el.removeEventListener(ev,ok);rej(new Error("Could not read that video."))}
+  el.addEventListener(ev,ok,{once:true});el.addEventListener("error",bad,{once:true});
+})}
+
+function grab(src,sw,sh,mirror){
+  var r=W/H,cw=sw,ch=sw/r;
+  if(ch>sh){ch=sh;cw=sh*r}
+  var sx=(sw-cw)/2,sy=(sh-ch)/2;
+  cx.save();
+  if(mirror){cx.translate(W,0);cx.scale(-1,1)}
+  cx.drawImage(src,sx,sy,cw,ch,0,0,W,H);
+  cx.restore();
+  var d=cx.getImageData(0,0,W,H).data,g=new Float32Array(W*H);
+  for(var i=0;i<g.length;i++)g[i]=.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2];
+  return g;
+}
+
+function setBusy(b){go.disabled=b;$("file").disabled=b}
+function resetStage(){bar.style.width="0";$("guide").style.display="none"}
+
+async function openCamera(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("This browser can\u2019t open the camera. Use \u201cUse a video file instead\u201d.");
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:false});
+  }catch(e){throw new Error("Camera access was blocked. Allow the camera, or use \u201cUse a video file instead\u201d.")}
+  vid.srcObject=stream;vid.style.display="block";$("guide").style.display="block";
+  await vid.play();
+}
+function closeCamera(){
+  if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
+  vid.style.display="none";vid.srcObject=null;
+}
+
+async function recordLive(){
+  await openCamera();
+  for(var c=3;c>0;c--){prompt_.textContent=String(c);await sleep(1000)}
+  frames=[];
+  var total=SECS*FPS;
+  await new Promise(function(res){
+    var id=setInterval(function(){
+      frames.push(grab(vid,vid.videoWidth,vid.videoHeight,true));
+      var n=frames.length;
+      prompt_.textContent="Make a "+FACES[Math.min(Math.floor(n*FACES.length/total),FACES.length-1)]+" face";
+      bar.style.width=(100*n/total)+"%";
+      if(n>=total){clearInterval(id);res()}
+    },1000/FPS);
+  });
+  closeCamera();
+}
+
+async function fromFile(file){
+  var v=document.createElement("video");
+  v.muted=true;v.playsInline=true;v.preload="auto";
+  v.src=URL.createObjectURL(file);
+  await once(v,"loadedmetadata");
+  var dur=Math.min(SECS,v.duration||SECS),total=Math.floor(dur*FPS);
+  if(total<10)throw new Error("That video is too short. Use at least a couple of seconds.");
+  frames=[];
+  for(var i=0;i<total;i++){
+    v.currentTime=i/FPS;
+    await once(v,"seeked");
+    frames.push(grab(v,v.videoWidth,v.videoHeight,false));
+    bar.style.width=(100*i/total)+"%";
+    prompt_.textContent="Reading frame "+(i+1)+" of "+total;
+  }
+  URL.revokeObjectURL(v.src);
+}
+
+/* Symmetric eigen-solver (cyclic Jacobi). A is n*n Float64Array, destroyed. */
+function eigSym(A,n){
+  var V=new Float64Array(n*n),i,k,p,q;
+  for(i=0;i<n;i++)V[i*n+i]=1;
+  for(var sweep=0;sweep<40;sweep++){
+    var off=0,tot=0;
+    for(p=0;p<n;p++)for(q=0;q<n;q++){var a=A[p*n+q];tot+=a*a;if(p!==q)off+=a*a}
+    if(off<=1e-20*tot)break;
+    for(p=0;p<n-1;p++)for(q=p+1;q<n;q++){
+      var apq=A[p*n+q];
+      if(Math.abs(apq)<1e-300)continue;
+      var th=(A[q*n+q]-A[p*n+p])/(2*apq),t;
+      t=Math.abs(th)>1e15?1/(2*th):(th>=0?1:-1)/(Math.abs(th)+Math.sqrt(th*th+1));
+      var c=1/Math.sqrt(t*t+1),s=t*c,x,y;
+      for(k=0;k<n;k++){x=A[k*n+p];y=A[k*n+q];A[k*n+p]=c*x-s*y;A[k*n+q]=s*x+c*y}
+      for(k=0;k<n;k++){x=A[p*n+k];y=A[q*n+k];A[p*n+k]=c*x-s*y;A[q*n+k]=s*x+c*y}
+      for(k=0;k<n;k++){x=V[k*n+p];y=V[k*n+q];V[k*n+p]=c*x-s*y;V[k*n+q]=s*x+c*y}
+    }
+  }
+  var vals=new Float64Array(n);
+  for(i=0;i<n;i++)vals[i]=A[i*n+i];
+  return {vals:vals,V:V};
+}
+
+/* PCA via the small N x N matrix (same eigenfaces as the huge pixel covariance). */
+function analyse(){
+  var N=frames.length,D=W*H,i,j,d;
+  var mean=new Float32Array(D);
+  for(i=0;i<N;i++)for(d=0;d<D;d++)mean[d]+=frames[i][d];
+  for(d=0;d<D;d++)mean[d]/=N;
+  var Xc=new Float32Array(N*D);
+  for(i=0;i<N;i++)for(d=0;d<D;d++)Xc[i*D+d]=frames[i][d]-mean[d];
+  var G=new Float64Array(N*N);
+  for(i=0;i<N;i++)for(j=i;j<N;j++){
+    var s=0,oi=i*D,oj=j*D;
+    for(d=0;d<D;d++)s+=Xc[oi+d]*Xc[oj+d];
+    G[i*N+j]=s;G[j*N+i]=s;
+  }
+  var e=eigSym(G,N);
+  var order=Array.from({length:N},function(_,k){return k}).sort(function(a,b){return e.vals[b]-e.vals[a]});
+  var K=Math.min(KMAX,N-1),U=[];
+  for(var r=0;r<K;r++){
+    var col=order[r],u=new Float32Array(D),nrm=0;
+    for(i=0;i<N;i++){var v=e.V[i*N+col],o=i*D;for(d=0;d<D;d++)u[d]+=v*Xc[o+d]}
+    for(d=0;d<D;d++)nrm+=u[d]*u[d];
+    nrm=Math.sqrt(nrm)||1;
+    for(d=0;d<D;d++)u[d]/=nrm;
+    U.push(u);
+  }
+  var coef=new Float32Array(N*K);
+  for(i=0;i<N;i++)for(j=0;j<K;j++){var t=0,u2=U[j],o2=i*D;for(d=0;d<D;d++)t+=Xc[o2+d]*u2[d];coef[i*K+j]=t}
+  var total=0;
+  for(i=0;i<N;i++)total+=Math.max(e.vals[i],0);
+  var ratio=order.map(function(k){return Math.max(e.vals[k],0)/total});
+  return {N:N,D:D,K:K,mean:mean,U:U,coef:coef,ratio:ratio};
+}
+
+function toImage(arr,minmax,ctx){
+  var img=ctx.createImageData(W,H),lo=Infinity,hi=-Infinity,d;
+  if(minmax){for(d=0;d<arr.length;d++){if(arr[d]<lo)lo=arr[d];if(arr[d]>hi)hi=arr[d]}}
+  else{lo=0;hi=255}
+  var sc=hi>lo?255/(hi-lo):0;
+  for(d=0;d<arr.length;d++){
+    var v=Math.max(0,Math.min(255,(arr[d]-lo)*sc));
+    img.data[4*d]=img.data[4*d+1]=img.data[4*d+2]=v;img.data[4*d+3]=255;
+  }
+  return img;
+}
+
+function buildGallery(m){
+  var cols=6,rows=4,S=2,tw=W*S,th=H*S;
+  var big=document.createElement("canvas");big.width=cols*tw;big.height=rows*th;
+  var bc=big.getContext("2d"),tile=document.createElement("canvas");tile.width=W;tile.height=H;
+  var tc=tile.getContext("2d"),count=Math.min(cols*rows,m.K+1);
+  bc.fillStyle="#000";bc.fillRect(0,0,big.width,big.height);
+  for(var i=0;i<count;i++){
+    tc.putImageData(toImage(i===0?m.mean:m.U[i-1],i!==0,tc),0,0);
+    var x=(i%cols)*tw,y=Math.floor(i/cols)*th;
+    bc.drawImage(tile,x,y,tw,th);
+    bc.fillStyle="rgba(0,0,0,.6)";bc.fillRect(x,y+th-26,tw,26);
+    bc.fillStyle="#fff";bc.font="600 18px system-ui,sans-serif";
+    bc.fillText(i===0?"Mean face":"Eigenface "+i,x+8,y+th-8);
+  }
+  $("gal").src=big.toDataURL("image/png");
+}
+
+function drawRecon(){
+  var m=model,i=+$("fs").value,k=+$("ks").value,d,j;
+  $("fsv").textContent=(i+1)+" of "+m.N;
+  $("ksv").textContent=k;
+  var oc=$("orig").getContext("2d"),rc=$("rec").getContext("2d");
+  oc.putImageData(toImage(frames[i],false,oc),0,0);
+  var out=new Float32Array(m.D);
+  for(d=0;d<m.D;d++)out[d]=m.mean[d];
+  for(j=0;j<k;j++){var c=m.coef[i*m.K+j],u=m.U[j];for(d=0;d<m.D;d++)out[d]+=c*u[d]}
+  rc.putImageData(toImage(out,false,rc),0,0);
+  $("reccap").textContent=k===0?"Just the mean face":"Rebuilt from "+k+" eigenface"+(k===1?"":"s");
+}
+
+function drawCurve(m){
+  var cv=$("curve"),c=cv.getContext("2d"),w=cv.width,h=cv.height;
+  var cs=getComputedStyle(document.documentElement);
+  var ink=cs.getPropertyValue("--ink").trim(),mute=cs.getPropertyValue("--mute").trim(),acc=cs.getPropertyValue("--accent").trim();
+  c.clearRect(0,0,w,h);
+  var L=44,R=12,T=12,B=34,pw=w-L-R,ph=h-T-B,n=m.ratio.length,cum=[],s=0,i;
+  for(i=0;i<n;i++){s+=m.ratio[i];cum.push(Math.min(s,1))}
+  c.font="14px system-ui,sans-serif";c.fillStyle=mute;c.strokeStyle=mute;c.lineWidth=1;
+  [0.8,0.95,0.99].forEach(function(lv){
+    var y=T+ph*(1-lv);
+    c.setLineDash([5,5]);c.globalAlpha=.6;c.beginPath();c.moveTo(L,y);c.lineTo(L+pw,y);c.stroke();
+    c.setLineDash([]);c.globalAlpha=1;c.fillText(Math.round(lv*100)+"%",4,y+5);
+  });
+  c.fillText("Eigenfaces added",L+pw/2-50,h-8);
+  c.strokeStyle=acc;c.lineWidth=3;c.beginPath();
+  for(i=0;i<n;i++){var x=L+pw*(i+1)/n,y=T+ph*(1-cum[i]);i?c.lineTo(x,y):c.moveTo(x,y)}
+  c.stroke();
+  c.fillStyle=ink;c.fillText("1",L,h-8+0);c.fillText(String(n),L+pw-20,h-24);
+  var ul=$("need");ul.innerHTML="";
+  [0.8,0.95,0.99].forEach(function(lv){
+    var k=cum.findIndex(function(v){return v>=lv-1e-9})+1;
+    var li=document.createElement("li");
+    li.textContent=Math.round(lv*100)+"% of the variation needs "+(k||n)+" eigenface"+((k||n)===1?"":"s")+".";
+    ul.appendChild(li);
+  });
+}
+
+async function process(){
+  say("Finding your eigenfaces\u2026");prompt_.textContent="Crunching the numbers\u2026";bar.style.width="100%";
+  await sleep(60);
+  model=analyse();
+  buildGallery(model);
+  $("fs").max=model.N-1;$("fs").value=Math.floor(model.N/2);
+  $("ks").max=model.K;$("ks").value=Math.min(10,model.K);
+  drawRecon();drawCurve(model);
+  $("results").style.display="block";
+  prompt_.textContent="Done";
+  say("Used "+model.N+" frames of "+W+"\u00d7"+H+" pixels.");
+  $("results").scrollIntoView({behavior:"smooth"});
+}
+
+async function run(job){
+  setBusy(true);
+  try{await job();await process()}
+  catch(err){say(err.message||"Something went wrong.");closeCamera();prompt_.textContent="Fit your face in the oval"}
+  resetStage();setBusy(false);
+}
+
+go.addEventListener("click",function(){run(recordLive)});
+$("file").addEventListener("change",function(e){
+  var f=e.target.files[0];e.target.value="";
+  if(f)run(function(){return fromFile(f)});
+});
+$("again").addEventListener("click",function(){
+  $("results").style.display="none";prompt_.textContent="Fit your face in the oval";say("");
+  window.scrollTo({top:0,behavior:"smooth"});
+});
+$("fs").addEventListener("input",drawRecon);
+$("ks").addEventListener("input",drawRecon);
+})();
+</script>
+</body>
+</html>
